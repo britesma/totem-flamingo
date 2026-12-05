@@ -1,2 +1,6 @@
 config.js
 .DS_Store
+# file di lavoro di arricchisci-catalogo.mjs (si ricreano da soli)
+cache_arricchimento.json
+libri_da_etichettare.csv
+*.tmp

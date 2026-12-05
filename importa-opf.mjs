@@ -21,7 +21,7 @@
 //   node importa-opf.mjs --cartella "/percorso/Libreria"   → indica la cartella a mano
 //   node importa-opf.mjs --senza-copertine                 → solo catalogo.json
 //   node importa-opf.mjs --lato 600                        → lato lungo delle copertine in pixel
-// Poi:  node arricchisci-catalogo.mjs   (crea i profili solo per i libri nuovi)
+// Poi:  node arricchisci-catalogo.mjs   (aggiorna i profili per CERCAMI, senza IA; cerca online solo i libri nuovi)
 // =====================================================================
 
 import { readFile, writeFile, rename, readdir, stat, mkdir, copyFile, unlink } from 'node:fs/promises';
@@ -133,6 +133,7 @@ function leggiOpf(xml) {
         tags: elementiDc(metadati, 'subject').map((s) => s.valore).filter(Boolean),
         publisher: elementiDc(metadati, 'publisher')[0]?.valore || '',
         isbn,
+        series: valoreMeta('calibre:series'),                    // serie di Calibre (es. "Il commissario Montalbano")
         pubdate: /^0101-/.test(data) ? '' : data.slice(0, 10),   // 0101-01-01 = data non impostata in Calibre
         timestamp: valoreMeta('calibre:timestamp'),               // data di aggiunta in Calibre (giacenza)
         rating: voto > 0 ? voto : null,                           // Calibre: da 0 a 10 (8 = 4 stelle)

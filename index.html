@@ -955,25 +955,23 @@
         ];
 
         // =====================================================================
-        // --- SERVIZI ESTERNI: COPERTINE (Google Books / Open Library) E SCHEDE (Gemini) ---
+        // --- SERVIZI ESTERNI: COPERTINE E TRAME (Calibre, Google Books, Open Library) ---
+        // Nessuna intelligenza artificiale: i testi vengono solo dal catalogo o dalle schede degli editori.
         // =====================================================================
         const CONFIG = Object.assign({
             CATALOGO_URL: 'catalogo.json',     // creato da importa-opf.mjs; se manca si usa libri_mock.json
             ALIAS_GENERI: {},                 // tag di Calibre con un nome diverso → genere del negozio (vedi GENERI_NEGOZIO)
             INCLUDI_LIBRI_SENZA_GENERE: false, // true = i libri senza alcun tag entrano come "Narrativa Generale"
-            GOOGLE_BOOKS_API_KEY: "",
-            GEMINI_API_KEY: "",
-            GEMINI_MODEL: "gemini-3.5-flash-lite",
-            GEMINI_GROUNDING: false,   // true = Gemini cerca su Google prima di scrivere le schede
+            GOOGLE_BOOKS_API_KEY: "",          // facoltativa: senza chiave Google Books funziona lo stesso (con un limite di richieste)
             TIMEOUT_MS: 12000,
             CACHE_GIORNI: 60,
             MOSTRA_ERRORI: false,    // true = nella box compare il motivo tecnico quando la scheda manca
 
             // --- CERCAMI ---
-            CERCAMI_IA: false,               // true = l'IA sceglie le 3 proposte finali (tra i candidati del catalogo)
-            CERCAMI_IA_TIMEOUT_MS: 4000,     // oltre questo tempo il totem mostra subito le proposte locali
-            CERCAMI_CANDIDATI_IA: 25,        // quanti libri preselezionati vengono passati all'IA
             CERCAMI_SPINTA_GIACENZA: true,   // piccolo vantaggio, a parità di pertinenza, ai libri in negozio da più tempo
+            // Quanto conta l'AFFINITÀ (similarità del coseno tra i gusti del cliente e il profilo del libro)
+            // rispetto ai punti delle singole risposte. 0 = solo punti; 25 = equilibrio consigliato; 40 = affinità molto forte.
+            CERCAMI_PESO_AFFINITA: 25,
 
             // --- TOTEM ---
             INATTIVITA_SECONDI: 60,          // senza tocchi per questo tempo compare l'avviso "Sei ancora qui…?"
@@ -1125,6 +1123,14 @@
             try {
                 ['flamingo-cache-libri-v1', 'flamingo-cache-libri-v2'].forEach((vecchia) => localStorage.removeItem(vecchia));   // vecchi formati (potevano contenere schede vuote)
                 cache = JSON.parse(localStorage.getItem(CHIAVE_CACHE)) || {};
+                // Le schede scritte in passato dall'IA (autore, critica, trama "ia") non si mostrano più: si tolgono
+                // dalla memoria del totem, lasciando le copertine già trovate.
+                let ripulita = false;
+                Object.values(cache).forEach((voce) => {
+                    const s = voce?.scheda?.v;
+                    if (s && (s.autore || s.critica || s.fonteTrama === 'ia')) { delete voce.scheda; ripulita = true; }
+                });
+                if (ripulita) localStorage.setItem(CHIAVE_CACHE, JSON.stringify(cache));
             } catch (e) { cache = {}; }
 
             const pulisciIsbn = (isbn) => String(isbn || '').replace(/[^0-9Xx]/g, '').toUpperCase();
@@ -1293,107 +1299,18 @@
                 });
             }
 
-            // --- SCHEDA COMPLETA: una sola chiamata a Gemini per trama, autore e critica ---
-            let modelloFunzionante = null;
-            // Chiamata generica a Gemini che restituisce un oggetto JSON.
-            // Se il modello impostato non esiste prova gli alias stabili; timeout regolabile (CERCAMI usa un tetto più basso).
-            async function chiamaGeminiJson(corpo, timeoutMs = CONFIG.TIMEOUT_MS) {
-                let dati = null, ultimoErrore = null;
-                const modelli = [...new Set([modelloFunzionante, CONFIG.GEMINI_MODEL, 'gemini-flash-lite-latest', 'gemini-flash-latest'].filter(Boolean))];
-                for (const modello of modelli) {
-                    try {
-                        dati = await fetchJson(
-                            `https://generativelanguage.googleapis.com/v1beta/models/${modello}:generateContent`,
-                            {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': CONFIG.GEMINI_API_KEY },
-                                body: JSON.stringify(corpo)
-                            },
-                            timeoutMs
-                        );
-                        if (modelloFunzionante !== modello) console.info(`[Gemini] uso il modello ${modello}`);
-                        modelloFunzionante = modello;
-                        break;
-                    } catch (e) {
-                        ultimoErrore = e;
-                        // Solo "modello inesistente" fa passare al successivo; chiave errata, quota ecc. si fermano qui
-                        if (!/HTTP 404|not found|not supported/i.test(e.message)) throw e;
-                        console.warn(`[Gemini] modello "${modello}" non disponibile, provo il successivo`);
-                    }
-                }
-                if (!dati) throw ultimoErrore;
-                const candidato = dati.candidates?.[0];
-                if (!candidato) throw new Error(`Gemini non ha risposto (${dati.promptFeedback?.blockReason || 'nessun candidato'})`);
-                // Le parti "thought" sono il ragionamento interno del modello: non vanno lette come risposta
-                const grezzo = (candidato.content?.parts || []).filter((parte) => !parte.thought).map((parte) => parte.text || '').join('');
-                const blocco = grezzo.match(/\{[\s\S]*\}/);
-                if (!blocco) throw new Error('Risposta di Gemini non in formato JSON');
-                let json;
-                try { json = JSON.parse(blocco[0]); }
-                catch (e) { throw new Error(`JSON di Gemini non leggibile (risposta troncata? motivo: ${candidato.finishReason || 'n.d.'})`); }
-                return json;
-            }
-
-            // Versione semplice per CERCAMI: prompt testuale → oggetto JSON
-            function chiediGeminiJson(prompt, timeoutMs) {
-                return chiamaGeminiJson({
-                    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-                    generationConfig: { temperature: 0.4, maxOutputTokens: 2048, responseMimeType: 'application/json' }
-                }, timeoutMs);
-            }
-
-            async function chiediGemini(libro, descrizione) {
-                const prompt = [
-                    "Sei un libraio esperto di una libreria dell'usato italiana. Prepari le schede che i clienti leggono su un totem in negozio.",
-                    "Rispondi SOLO con un oggetto JSON con questi campi, tutti stringhe:",
-                    "",
-                    "\"trama\": da 3 a 5 frasi (massimo 100 parole). Racconta SOLO la storia: personaggi, ambientazione, situazione di partenza e conflitto, senza rivelare il finale. Se è un saggio, descrivi gli argomenti trattati.",
-                    "  Nella trama è VIETATO: presentare il libro come oggetto (es. \"è un romanzo scritto da...\", \"in questo libro l'autore...\"), nominare editore o genere, inviti alla lettura o frasi promozionali (es. \"un libro da non perdere\", \"aspetta un nuovo lettore\").",
-                    "",
-                    "\"autore\": da 3 a 5 frasi (massimo 100 parole). Breve biografia dell'autore, indicando quando ha scritto quest'opera e un accenno al contesto storico e culturale in cui è nata. Se conosci l'autore ma non questo libro, scrivi comunque la biografia, senza date dell'opera.",
-                    "",
-                    "\"anno_scrittura\": l'anno di prima pubblicazione dell'opera originale (es. \"1977\"), oppure \"\" se incerto.",
-                    "",
-                    "\"critica\": da 3 a 5 frasi (massimo 100 parole). Come è stato accolto il libro da critica e lettori: punti di forza riconosciuti, eventuali critiche, influenza nel tempo. Cita premi solo se ne sei certo.",
-                    "",
-                    "Regole: italiano corretto, testo semplice senza markdown né virgolette di apertura. Compila tutti i campi per cui hai informazioni affidabili, anche se il libro è poco noto. Lascia un campo \"\" solo se davvero non sai nulla: non inventare trame, date, premi o giudizi. L'editore indicato è quello della copia usata in negozio, non necessariamente dell'edizione originale.",
-                    "",
-                    `Titolo: ${libro.titolo}`,
-                    `Autore: ${primoAutore(libro.autore) || 'n.d.'}`,
-                    libro.editore ? `Editore della copia: ${libro.editore}` : '',
-                    libro.genere ? `Genere: ${libro.genere}` : '',
-                    descrizione ? `\nDescrizione editoriale (fonte affidabile per la trama):\n${descrizione.slice(0, 2000)}` : ''
-                ].filter((riga) => riga !== null && riga !== undefined).join('\n');
-
-                const corpo = {
-                    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-                    generationConfig: { temperature: 0.3, maxOutputTokens: 4096 }
-                };
-                if (CONFIG.GEMINI_GROUNDING) {
-                    corpo.tools = [{ google_search: {} }];
-                } else {
-                    corpo.generationConfig.responseMimeType = 'application/json';
-                }
-
-                const json = await chiamaGeminiJson(corpo);
-                const pulisci = (testo) => String(testo || '').replace(/[*_#`]/g, '').replace(/\s+/g, ' ').trim();
-
-                return {
-                    trama: pulisciTrama(pulisci(json.trama)),
-                    autore: limitaFrasi(pulisci(json.autore)),
-                    anno: pulisci(json.anno_scrittura).slice(0, 20),
-                    critica: limitaFrasi(pulisci(json.critica))
-                };
-            }
-
+            // --- SCHEDA DEL LIBRO: solo testi veri, mai generati ---
+            // La trama viene dalla quarta di copertina di Calibre, oppure dalla descrizione dell'editore (Google Books).
+            // "L'autore" e "La critica" compaiono solo se il libraio li ha scritti in profili_libri.json.
             function schedaSincrona(libro) {
                 const pronta = libro.scheda;
                 if (pronta && (pronta.trama || pronta.autore || pronta.critica)) {
-                    // se l'IA non ha scritto la trama, si usa la quarta di copertina di Calibre
                     const tramaCalibre = !pronta.trama && libro.trama ? limitaFrasi(pulisciHtml(libro.trama)) : '';
                     return { trama: '', autore: '', anno: '', critica: '', ...pronta,
-                        trama: pronta.trama || tramaCalibre, fonteTrama: pronta.trama ? 'ia' : tramaCalibre ? 'catalogo' : '' };
+                        trama: pronta.trama || tramaCalibre,
+                        fonteTrama: pronta.trama ? (pronta.fonteTrama || 'catalogo') : tramaCalibre ? 'catalogo' : '' };
                 }
+                if (libro.trama) return { trama: limitaFrasi(pulisciHtml(libro.trama)), fonteTrama: 'catalogo', autore: '', anno: '', critica: '' };
                 return leggiCache(libro, 'scheda');
             }
 
@@ -1402,32 +1319,16 @@
                 if (sincrona) return Promise.resolve(sincrona);
 
                 return unaVolta(`scheda:${chiaveLibro(libro)}`, async () => {
-                    let volume = null, erroreDiRete = false;
-                    try { volume = await volumeGoogle(libro); } catch (e) { erroreDiRete = true; console.warn('[Google Books]', e.message); }
-                    const descrizione = volume?.descrizione || '';
-
-                    let ia = null, motivo = '';
-                    if (!CONFIG.GEMINI_API_KEY) {
-                        motivo = 'Chiave Gemini assente: config.js non trovato o GEMINI_API_KEY vuota.';
-                    } else {
-                        try { ia = await chiediGemini(libro, descrizione); }
-                        catch (e) { erroreDiRete = true; motivo = `Gemini: ${e.message}`; console.warn('[Gemini]', libro.titolo, e.message); }
-                    }
-
-                    // Priorità per la trama: Calibre (commenti) > IA > descrizione editoriale
-                    const tramaCalibre = libro.trama ? limitaFrasi(pulisciHtml(libro.trama)) : '';
-                    const trama = tramaCalibre || ia?.trama || (descrizione ? pulisciTrama(descrizione) : '');
+                    let volume = null, erroreDiRete = false, motivo = '';
+                    try { volume = await volumeGoogle(libro); }
+                    catch (e) { erroreDiRete = true; motivo = `Google Books: ${e.message}`; console.warn('[Google Books]', e.message); }
+                    const trama = volume?.descrizione ? pulisciTrama(volume.descrizione) : '';
                     const scheda = {
-                        trama,
-                        fonteTrama: tramaCalibre ? 'catalogo' : ia?.trama ? 'ia' : trama ? 'editore' : '',
-                        autore: ia?.autore || '',
-                        anno: ia?.anno || '',
-                        critica: ia?.critica || '',
-                        motivo: motivo || (ia ? 'Gemini non conosce questo titolo.' : '')
+                        trama, fonteTrama: trama ? 'editore' : '', autore: '', anno: '', critica: '',
+                        motivo: motivo || (trama ? '' : 'Né Calibre né Google Books hanno una descrizione di questo titolo.')
                     };
                     // Si memorizzano solo le schede con contenuto: quelle vuote si riprovano al passaggio successivo
-                    const haContenuto = scheda.trama || scheda.autore || scheda.critica;
-                    if (haContenuto && !erroreDiRete) scriviCache(libro, 'scheda', scheda);
+                    if (trama && !erroreDiRete) scriviCache(libro, 'scheda', scheda);
                     return scheda;
                 });
             }
@@ -1438,7 +1339,7 @@
                 getScheda(libro).catch(() => {});
             }
 
-            return { getCopertina, copertinaSincrona, getScheda, schedaSincrona, precarica, chiediGeminiJson };
+            return { getCopertina, copertinaSincrona, getScheda, schedaSincrona, precarica };
         })();
 
         function pulisciHtml(testo) {
@@ -1448,20 +1349,14 @@
         }
 
         // --- DIAGNOSTICA: scrivi flamingoDiagnostica() nella console del browser (F12) ---
-        console.info(`[Flamingo] Gemini: ${CONFIG.GEMINI_API_KEY ? 'chiave presente' : 'CHIAVE ASSENTE'} · modello ${CONFIG.GEMINI_MODEL} · Google Books: ${CONFIG.GOOGLE_BOOKS_API_KEY ? 'chiave presente' : 'senza chiave'}`);
+        console.info(`[Flamingo] consigli senza IA · Google Books: ${CONFIG.GOOGLE_BOOKS_API_KEY ? 'chiave presente' : 'senza chiave'}`);
         window.flamingoDiagnostica = async function () {
             const prova = { titolo: 'Il nome della rosa', autore: 'Umberto Eco', editore: 'Bompiani' };
-            console.log('config.js caricato:', !!window.FLAMINGO_CONFIG, '| chiave Gemini:', CONFIG.GEMINI_API_KEY ? `…${CONFIG.GEMINI_API_KEY.slice(-4)}` : 'ASSENTE');
+            console.log('config.js caricato:', !!window.FLAMINGO_CONFIG, '| chiave Google Books:', CONFIG.GOOGLE_BOOKS_API_KEY ? 'presente' : 'assente (va bene lo stesso)');
             try {
-                const risposta = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${CONFIG.GEMINI_MODEL}:generateContent`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': CONFIG.GEMINI_API_KEY },
-                    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: `In una frase: di cosa parla "${prova.titolo}" di ${prova.autore}?` }] }] })
-                });
-                const dati = await risposta.json();
-                if (!risposta.ok) console.error('Gemini ERRORE', risposta.status, dati?.error?.message);
-                else console.log('Gemini OK →', (dati.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text).join(''));
-            } catch (e) { console.error('Gemini non raggiungibile:', e.message); }
+                const scheda = await ServiziLibro.getScheda(prova);
+                console.log(scheda.trama ? `Google Books OK → ${scheda.trama.slice(0, 120)}…` : `Google Books: nessuna trama (${scheda.motivo})`);
+            } catch (e) { console.error('Google Books non raggiungibile:', e.message); }
         };
 
         // Copertina "d'emergenza" disegnata al volo con i colori Flamingo, al posto del riquadro grigio
@@ -1517,7 +1412,7 @@
         }
 
         // --- SCHEDA A FINESTRE (usata da SORPRENDIMI e dalla scheda del libro di CERCAMI) ---
-        // Ogni finestra: { id, etichetta, testo, anno?, ia?, nota? }. Frecce ai lati, pallini, testo che si adatta.
+        // Ogni finestra: { id, etichetta, testo, anno?, nota? }. Frecce ai lati, pallini, testo che si adatta.
 
         // La box parte dalla misura originale (28px, minimo 2 righe) e cresce solo quanto serve.
         // L'altezza viene calcolata sulla finestra più lunga del libro, così sfogliando la box resta ferma.
@@ -1551,7 +1446,7 @@
                 el('anno').textContent = finestra.anno ? `Scritto nel ${finestra.anno}` : '';
                 el('anno').classList.toggle('visibile', !!finestra.anno);
                 paragrafo.textContent = finestra.testo;
-                el('fonte').textContent = finestra.ia ? 'Testo generato con IA' : (finestra.nota || '');
+                el('fonte').textContent = finestra.nota || '';
 
                 const classe = direzione > 0 ? 'scheda-entra-dx' : direzione < 0 ? 'scheda-entra-sx' : 'trama-appare';
                 paragrafo.classList.remove('scheda-entra-dx', 'scheda-entra-sx', 'trama-appare');
@@ -1618,9 +1513,9 @@
         // SORPRENDIMI: trama / autore / critica
         function costruisciFinestre(scheda) {
             const finestre = [
-                { id: 'trama', etichetta: 'La trama', testo: scheda.trama, ia: scheda.fonteTrama === 'ia', nota: scheda.fonteTrama === 'editore' ? "Dalla scheda dell'editore" : '' },
-                { id: 'autore', etichetta: "L'autore", testo: scheda.autore, anno: scheda.anno, ia: true },
-                { id: 'critica', etichetta: 'La critica', testo: scheda.critica, ia: true }
+                { id: 'trama', etichetta: 'La trama', testo: scheda.trama, nota: scheda.fonteTrama === 'editore' ? "Dalla scheda dell'editore" : '' },
+                { id: 'autore', etichetta: "L'autore", testo: scheda.autore, anno: scheda.anno },
+                { id: 'critica', etichetta: 'La critica', testo: scheda.critica }
             ].filter((finestra) => finestra.testo);
             // Nessun testo inventato: se non sappiamo nulla, il totem rimanda al libraio
             if (!finestre.length) {
@@ -1673,7 +1568,7 @@
         const wrapperSezione2 = document.getElementById('wrapper-sezione-2');
         const modaleCercami = document.getElementById('modale-cercami');
         // =====================================================================
-        // --- CERCAMI: PERCORSO ADATTIVO, RICERCA LOCALE, SCELTA FINALE (IA OPZIONALE) ---
+        // --- CERCAMI: PERCORSO ADATTIVO E RICERCA LOCALE (punti delle risposte + affinità, senza IA) ---
         // =====================================================================
         // VOCABOLARIO COMUNE — gli stessi valori sono usati da arricchisci-catalogo.mjs nei profili dei libri.
         // Se ne aggiungi uno qui, aggiungilo anche nello script (e viceversa).
@@ -2127,8 +2022,6 @@
             scartati: new Set(),     // id segnati "Non fa per me"
             sessione: null,          // dati anonimi per le statistiche
             extra: [],               // id delle domande aggiuntive entrate nel percorso
-            motivazioni: new Map(),  // id libro → { breve, dettagliata } scritte dall'IA
-            motivazioniInArrivo: new Set(),
             progresso: 0             // ultima percentuale mostrata nella barra
         };
         let surveyRunId = 0;
@@ -2305,8 +2198,7 @@
             transizioneCercamiInCorso = false;
             Object.assign(statoCercami, {
                 risposte: {}, indice: 0, classifica: [], proposte: [],
-                mostrati: new Set(), scartati: new Set(), sessione: null, extra: [], progresso: 0,
-                motivazioni: new Map(), motivazioniInArrivo: new Set()
+                mostrati: new Set(), scartati: new Set(), sessione: null, extra: [], progresso: 0
             });
             document.getElementById('btn-cercami-salta').hidden = true;
             document.getElementById('intro-screen').hidden = false;
@@ -2819,8 +2711,112 @@
             ].filter((filtro) => filtro.rigido || filtro.attivo);
         }
 
+        // =====================================================================
+        // --- AFFINITÀ: SIMILARITÀ DEL COSENO ---
+        // Ogni libro diventa un elenco di "ingredienti" pesati: genere, atmosfere, temi, contenuti, caratteristiche,
+        // luogo, epoca, ritmo e impegno. Le risposte del cliente diventano un elenco dello stesso tipo (i "gusti").
+        // Il coseno misura quanto i due elenchi puntano nella stessa direzione: 1 = stesso spirito, 0 = nulla in comune,
+        // sotto zero = il cliente ha detto di NON volere ciò che il libro ha.
+        // A differenza dei punti, conta la proporzione: un libro non vince solo perché ha più etichette degli altri.
+        // =====================================================================
+        const PESI_AFFINITA_CERCAMI = { macro: 0.5, genere: 1, atmosfera: 0.8, tema: 0.6, contenuto: 0.6, caratteristica: 0.5, luogo: 0.4, epoca: 0.4, ritmo: 0.3, impegno: 0.3 };
+
+        function aggiungiVettoreCercami(v, tipo, valore, intensita = 1) {
+            if (valore === null || valore === undefined || valore === '' || !intensita) return;
+            const chiave = `${tipo}:${valore}`;
+            v.set(chiave, (v.get(chiave) || 0) + PESI_AFFINITA_CERCAMI[tipo] * intensita);
+        }
+        const normaVettoreCercami = (v) => Math.sqrt([...v.values()].reduce((totale, x) => totale + x * x, 0));
+        function cosenoCercami(a, b) {
+            if (!a.size || !b.size) return 0;
+            const [piccolo, grande] = a.size < b.size ? [a, b] : [b, a];
+            let prodotto = 0;
+            piccolo.forEach((x, chiave) => { const y = grande.get(chiave); if (y) prodotto += x * y; });
+            const norme = normaVettoreCercami(a) * normaVettoreCercami(b);
+            return norme ? prodotto / norme : 0;
+        }
+        // ritmo e impegno (da 1 a 5) diventano basso / medio / alto, confrontabili come le altre etichette
+        const fasciaCinqueCercami = (n) => !n ? null : n <= 2 ? 'basso' : n >= 4 ? 'alto' : 'medio';
+
+        function vettoreProfiloCercami(p) {
+            if (p._vettore) return p._vettore;
+            const v = new Map();
+            aggiungiVettoreCercami(v, 'macro', p.macro);
+            p.generi.forEach((valore) => aggiungiVettoreCercami(v, 'genere', valore));
+            p.atmosfere.forEach((valore) => aggiungiVettoreCercami(v, 'atmosfera', valore));
+            p.temi.forEach((valore) => aggiungiVettoreCercami(v, 'tema', valore));
+            p.contenuti.forEach((valore) => aggiungiVettoreCercami(v, 'contenuto', valore));
+            Object.entries(p.caratteristiche || {}).forEach(([chiave, valore]) => {
+                // le caratteristiche dedotte dal genere valgono la metà di quelle vere
+                if (valore === true) aggiungiVettoreCercami(v, 'caratteristica', chiave, p.caratteristicheDedotte?.has(chiave) ? 0.5 : 1);
+            });
+            aggiungiVettoreCercami(v, 'luogo', p.luogo);
+            aggiungiVettoreCercami(v, 'epoca', p.epoca);
+            aggiungiVettoreCercami(v, 'ritmo', fasciaCinqueCercami(p.ritmo));
+            aggiungiVettoreCercami(v, 'impegno', fasciaCinqueCercami(p.impegno));
+            p._vettore = v;
+            return v;
+        }
+
+        // Il libro "amato": se è anche in catalogo con un profilo completo si usa quello, altrimenti la descrizione
+        // scritta in LIBRI_RIFERIMENTO_CERCAMI
+        function vettoreRiferimentoCercami(riferimento) {
+            if (riferimento._vettore) return riferimento._vettore;
+            const nelCatalogo = catalogo.find((libro) =>
+                titoliSimiliCercami(libro.titolo, riferimento.titolo) && stessoAutoreCercami(libro.autore, riferimento.autore));
+            if (nelCatalogo && !profiloLibroCercami(nelCatalogo).derivato) {
+                riferimento._vettore = vettoreProfiloCercami(profiloLibroCercami(nelCatalogo));
+                return riferimento._vettore;
+            }
+            const v = new Map();
+            aggiungiVettoreCercami(v, 'macro', LIBRI_RIFERIMENTO_CERCAMI.saggistica.includes(riferimento) ? 'saggistica' : 'narrativa');
+            aggiungiSegnaleCercami(v, riferimento);
+            riferimento._vettore = v;
+            return v;
+        }
+
+        // Un "segnale" (emozione, argomento, opzione di una domanda) aggiunto ai gusti; intensità negativa = "non lo voglio"
+        function aggiungiSegnaleCercami(v, segnale, intensita = 1) {
+            if (!segnale) return;
+            aggiungiVettoreCercami(v, 'macro', segnale.macro, intensita);
+            (segnale.generi || []).forEach((valore) => aggiungiVettoreCercami(v, 'genere', valore, intensita));
+            (segnale.atmosfere || []).forEach((valore) => aggiungiVettoreCercami(v, 'atmosfera', valore, intensita));
+            (segnale.temi || []).forEach((valore) => aggiungiVettoreCercami(v, 'tema', valore, intensita));
+            Object.entries(segnale.caratteristiche || {}).forEach(([chiave, voluto]) =>
+                aggiungiVettoreCercami(v, 'caratteristica', chiave, voluto ? intensita : -intensita));
+            aggiungiVettoreCercami(v, 'luogo', segnale.luogo, intensita);
+            aggiungiVettoreCercami(v, 'epoca', segnale.epoca, intensita);
+        }
+
+        // I gusti del cliente, ricavati da tutte le risposte date finora
+        function vettoreGustiCercami(r) {
+            const v = new Map();
+            if (r.cosa === 'narrativa' || r.cosa === 'saggistica') aggiungiVettoreCercami(v, 'macro', r.cosa);
+            (r.emozioni || []).forEach((chiave) => aggiungiSegnaleCercami(v, EMOZIONI_CERCAMI[chiave]));
+            (r.argomenti || []).forEach((chiave) => aggiungiSegnaleCercami(v, ARGOMENTI_CERCAMI[chiave]));
+            const riferimento = riferimentoAmatoCercami(r);
+            if (riferimento) vettoreRiferimentoCercami(riferimento).forEach((peso, chiave) => v.set(chiave, (v.get(chiave) || 0) + peso));
+            Object.entries(r).forEach(([id, risposta]) => {
+                const domanda = BANCA_EXTRA_PER_ID.get(id);
+                if (!domanda || risposta === null || risposta === undefined || risposta === 'non_so') return;
+                if (domanda.tipo === 'sino') {
+                    aggiungiVettoreCercami(v, 'caratteristica', domanda.caratteristica, INTENSITA_SINO_CERCAMI[risposta] || 0);
+                } else if (domanda.opzioni) {
+                    (Array.isArray(risposta) ? risposta : [risposta]).forEach((valore) =>
+                        aggiungiSegnaleCercami(v, domanda.opzioni.find((o) => o.valore === valore)?.segnale, 0.8));
+                } else {
+                    const valore = Number(risposta);
+                    if (valore >= 4) aggiungiSegnaleCercami(v, domanda.segnaleAlto, 0.8);
+                    if (valore && valore <= 2) aggiungiSegnaleCercami(v, domanda.segnaleBasso, 0.8);
+                }
+            });
+            [...v].forEach(([chiave, peso]) => { if (Math.abs(peso) < 1e-9) v.delete(chiave); });
+            return v;
+        }
+
         // --- PUNTEGGIO: quanto un libro corrisponde alle risposte, con i motivi da mostrare al cliente ---
-        function valutaLibroCercami(libro, r) {
+        // Due parti: i PUNTI di ogni singola risposta (regole) + l'AFFINITÀ d'insieme (coseno, vedi sopra).
+        function valutaLibroCercami(libro, r, gusti = vettoreGustiCercami(r)) {
             const p = profiloLibroCercami(libro);
             // un profilo ricavato dal solo genere conta meno di uno arricchito
             const peso = p.derivato ? 0.6 : ({ alta: 1, media: 0.85, bassa: 0.6 }[p.affidabilita] ?? 0.85);
@@ -2850,10 +2846,8 @@
 
             const riferimento = riferimentoAmatoCercami(r);
             if (riferimento) {
-                let parziale = Math.min(
-                    intersezioneCercami(riferimento.generi, p.generi) * 8 + intersezioneCercami(riferimento.atmosfere, p.atmosfere) * 6 + intersezioneCercami(riferimento.temi, p.temi) * 4,
-                    24
-                );
+                // somiglianza d'insieme con il libro amato (coseno), più due conferme dirette
+                let parziale = Math.max(0, cosenoCercami(vettoreRiferimentoCercami(riferimento), vettoreProfiloCercami(p))) * 30;
                 if (p.simili_a.some((titolo) => titoliSimiliCercami(titolo, riferimento.titolo))) parziale += 20;
                 if (stessoAutoreCercami(libro.autore, riferimento.autore)) parziale += 12;
                 if (parziale >= 12) motivi.push(`ti è piaciuto «${riferimento.titolo}»`);
@@ -2892,10 +2886,14 @@
                 }
             }
 
+            // AFFINITÀ: quanto il libro, nel suo insieme, somiglia ai gusti espressi in tutte le risposte
+            const affinita = cosenoCercami(gusti, vettoreProfiloCercami(p));
+            punti += affinita * (Number(CONFIG.CERCAMI_PESO_AFFINITA) || 0) * peso;
+
             if (!p.derivato) punti += 4;          // dati più ricchi = proposta più affidabile
             punti += Math.random() * 2;           // rompe i pareggi: niente più ordine alfabetico fisso
 
-            return { libro, profilo: p, punti, motivi: [...new Set(motivi)] };
+            return { libro, profilo: p, punti, affinita, motivi: [...new Set(motivi)] };
         }
 
         function costruisciClassificaCercami() {
@@ -2914,8 +2912,18 @@
                 console.info(`[Cercami] pochi libri compatibili: allento il filtro "${daAllentare}"`);
                 filtri = filtri.filter((filtro) => filtro.id !== daAllentare);
             }
-            return compatibili.map((libro) => valutaLibroCercami(libro, r)).sort((a, b) => b.punti - a.punti);
+            const gusti = vettoreGustiCercami(r);
+            return compatibili.map((libro) => valutaLibroCercami(libro, r, gusti)).sort((a, b) => b.punti - a.punti);
         }
+
+        // Per regolare i pesi: dopo aver risposto ad alcune domande, scrivi  flamingoClassificaCercami()  nella console (F12)
+        window.flamingoClassificaCercami = function (quanti = 15) {
+            console.table(costruisciClassificaCercami().slice(0, quanti).map((voce) => ({
+                titolo: voce.libro.titolo, autore: primoAutore(voce.libro.autore),
+                punti: Math.round(voce.punti * 10) / 10, affinita: Math.round(voce.affinita * 100) / 100,
+                profilo: voce.profilo.derivato ? "solo genere" : voce.profilo.affidabilita, motivi: voce.motivi.join(" · ")
+            })));
+        };
 
         // --- I TRE RUOLI: sicura (la più pertinente), affine (altro autore), sorpresa (altro genere, ma plausibile) ---
         const genereGuidaCercami = (voce) => voce.profilo.generi[0] || voce.profilo.temi[0] || normalizzaTesto(voce.libro.genere);
@@ -2960,84 +2968,6 @@
                     sorpresa: "Una proposta fuori dai soliti sentieri, scelta tra i titoli più affini a te."
                 }[voce.ruolo];
             return frase;
-        }
-
-        // --- SCELTA FINALE CON L'IA (opzionale): sceglie SOLO tra i candidati preselezionati ---
-        function descriviRisposteCercami(r) {
-            const etichetta = (idPasso, valore) => PASSI_CERCAMI.find((p) => p.id === idPasso)?.opzioni?.find?.((o) => o.valore === valore)?.testo || valore;
-            const righe = [];
-            righe.push(eRegalo(r) ? `È un regalo per: ${regaloPer(r) === 'ragazzi' ? 'un ragazzo o una ragazza (fino a circa 14 anni)' : 'un adulto'}` : "Il libro è per il cliente stesso");
-            if (r.cosa) righe.push(`Tipo di lettura: ${etichetta('cosa', r.cosa)}`);
-            if (r.emozioni?.length) righe.push(`Vuole provare: ${r.emozioni.map((e) => EMOZIONI_CERCAMI[e]?.testo).join(', ')}`);
-            if (r.argomenti?.length) righe.push(`Argomenti: ${r.argomenti.map((a) => ARGOMENTI_CERCAMI[a]?.testo).join(', ')}`);
-            const riferimento = riferimentoAmatoCercami(r);
-            if (riferimento) righe.push(`Libro amato: ${riferimento.titolo} di ${riferimento.autore}`);
-            if (r.occasione && r.occasione !== 'indifferente') righe.push(`Lunghezza: ${etichetta('occasione', r.occasione)}`);
-            if (r.esclusioni?.length) righe.push(`Da evitare: ${r.esclusioni.map((e) => etichetta('esclusioni', e)).join(', ')}`);
-            Object.entries(r).forEach(([id, valore]) => {
-                const domanda = BANCA_EXTRA_PER_ID.get(id);
-                if (!domanda || valore === null || valore === undefined || valore === "non_so") return;
-                if (domanda.tipo === "sino") {
-                    const etichette = { si: "Sì", forse_si: "Forse sì", forse_no: "Forse no", no: "No" };
-                    if (etichette[valore]) righe.push(`${domanda.testo} → ${etichette[valore]}`);
-                } else if (domanda.tipo === "scala" || domanda.tipo === "slider") {
-                    righe.push(`${domanda.testo} → ${valore}/5 (1 = ${domanda.etichettaMin}; 5 = ${domanda.etichettaMax})`);
-                } else {
-                    const valori = Array.isArray(valore) ? valore : [valore];
-                    if (valori.length) righe.push(`${domanda.testo} → ${valori.map((v) => domanda.opzioni.find((o) => o.valore === v)?.testo || v).join(', ')}`);
-                }
-            });
-            return righe.join('\n');
-        }
-
-        async function sceltaConIACercami(r) {
-            const candidati = statoCercami.classifica
-                .filter((voce) => !statoCercami.mostrati.has(voce.libro.id) && !statoCercami.scartati.has(voce.libro.id))
-                .slice(0, CONFIG.CERCAMI_CANDIDATI_IA);
-            if (candidati.length < 3) return null;
-
-            const elenco = candidati.map((voce) => ({
-                id: String(voce.libro.id),
-                titolo: voce.libro.titolo,
-                autore: primoAutore(voce.libro.autore),
-                generi: voce.profilo.generi, atmosfere: voce.profilo.atmosfere, temi: voce.profilo.temi,
-                pagine: voce.profilo.pagine,
-                trama: voce.libro.scheda?.trama ? limitaFrasi(voce.libro.scheda.trama, 2) : ''
-            }));
-            const prompt = [
-                "Sei il libraio di una libreria dell'usato italiana e consigli un cliente davanti al totem del negozio.",
-                "Scegli 3 libri ESCLUSIVAMENTE dalla lista di candidati qui sotto, usando l'id esatto.",
-                "Ruoli: \"sicura\" = il più aderente alle risposte; \"affine\" = vicino ai gusti ma di un altro autore; \"sorpresa\" = di genere diverso dagli altri due, ma plausibile per questo lettore.",
-                "Per ciascuno scrivi, rivolgendoti al cliente con il \"tu\": \"breve\" = UNA frase di massimo 18 parole sul perché glielo proponiamo;",
-                "\"dettagliata\" = da 3 a 5 frasi (massimo 110 parole), tono misurato, che colleghi le sue risposte alla trama e alla storia dell'autore.",
-                "Le motivazioni devono basarsi SOLO sui dati forniti: non aggiungere fatti sul libro che non compaiono nella lista.",
-                "Rispondi solo con JSON nel formato: {\"scelte\":[{\"id\":\"...\",\"ruolo\":\"sicura\",\"breve\":\"...\",\"dettagliata\":\"...\"}]}",
-                "",
-                "RISPOSTE DEL CLIENTE:",
-                descriviRisposteCercami(r),
-                "",
-                "CANDIDATI (JSON):",
-                JSON.stringify(elenco)
-            ].join('\n');
-
-            const json = await ServiziLibro.chiediGeminiJson(prompt, CONFIG.CERCAMI_IA_TIMEOUT_MS);
-            const perId = new Map(candidati.map((voce) => [String(voce.libro.id), voce]));
-            const scelte = [];
-            (Array.isArray(json?.scelte) ? json.scelte : []).forEach((scelta) => {
-                const voce = perId.get(String(scelta.id));   // un id inventato non è nella mappa: viene scartato
-                const ruolo = scelta.ruolo;
-                if (!voce || !RUOLI_CERCAMI[ruolo] || scelte.some((s) => s.ruolo === ruolo || s.libro.id === voce.libro.id)) return;
-                salvaMotivazioneCercami(voce.libro.id, scelta.breve || scelta.motivazione, scelta.dettagliata);
-                scelte.push({ ...voce, ruolo });
-            });
-            // i ruoli che l'IA non ha coperto in modo valido si completano con la scelta locale
-            ["sicura", "affine", "sorpresa"].forEach((ruolo) => {
-                if (scelte.some((s) => s.ruolo === ruolo)) return;
-                const voce = scegliPerRuoloCercami(ruolo, scelte);
-                if (voce) scelte.push({ ...voce, ruolo });
-            });
-            const ordine = ["sicura", "affine", "sorpresa"];
-            return scelte.sort((a, b) => ordine.indexOf(a.ruolo) - ordine.indexOf(b.ruolo));
         }
 
         const attendiCercami = (ms) => new Promise((risolvi) => setTimeout(risolvi, ms));
@@ -3161,30 +3091,6 @@
             return primo - quarto < Math.max(6, Math.abs(primo) * quota);
         }
 
-        // Con l'IA accesa: è lei a decidere se serve un'altra domanda e quale (solo tra quelle della banca)
-        async function domandaDaIACercami(r, inTesta) {
-            const disponibili = domandeExtraDisponibiliCercami(r);
-            if (!disponibili.length) return null;
-            const prompt = [
-                "Stai aiutando un cliente di una libreria dell'usato a trovare un libro con un breve questionario su un totem.",
-                "I libri più compatibili con le risposte sono ancora molto vicini tra loro.",
-                "Decidi se serve UN'altra domanda per scegliere meglio e, se sì, quale tra quelle disponibili (usa l'id esatto).",
-                "Rispondi solo con JSON: {\"serve_altra\": true, \"id\": \"...\"} oppure {\"serve_altra\": false}",
-                "",
-                "RISPOSTE DEL CLIENTE:",
-                descriviRisposteCercami(r),
-                "",
-                "LIBRI IN TESTA ALLA CLASSIFICA:",
-                inTesta.slice(0, 8).map((voce) => `- ${voce.libro.titolo} (${primoAutore(voce.libro.autore)})`).join('\n'),
-                "",
-                "DOMANDE DISPONIBILI:",
-                disponibili.map((d) => `${d.id}: ${dalleRisposte(d.testo)}`).join('\n')
-            ].join('\n');
-            const json = await ServiziLibro.chiediGeminiJson(prompt, 2500);
-            if (json?.serve_altra === false) return null;
-            return disponibili.find((d) => d.id === json?.id);   // id inventato → undefined → decide il sistema locale
-        }
-
         async function decidiAltraDomandaCercami() {
             const runId = surveyRunId;
             const percorso = percorsoCercami();
@@ -3197,18 +3103,6 @@
                 const sottoMinimo = percorso.length < MIN_DOMANDE_CERCAMI;
                 if (inTesta.length && (sottoMinimo || ambiguitaCercami(classifica, percorso.length))) {
                     prossima = scegliDomandaExtraLocaleCercami(r, inTesta, sottoMinimo);
-                    if (prossima && CONFIG.CERCAMI_IA && CONFIG.GEMINI_API_KEY) {
-                        document.getElementById('cercami-area-domanda').innerHTML =
-                            '<div class="cercami-pensiero"><div class="cercami-loader"></div>Un attimo, scegliamo la prossima domanda…</div>';
-                        try {
-                            const sceltaIA = await domandaDaIACercami(r, inTesta);
-                            // sotto il minimo l'IA può scegliere QUALE domanda, ma non fermare il percorso
-                            if (sceltaIA !== undefined && !(sceltaIA === null && sottoMinimo)) prossima = sceltaIA;
-                        } catch (e) {
-                            console.warn('[Cercami] IA non disponibile per la scelta della domanda, decide il sistema locale:', e.message);
-                        }
-                        if (runId !== surveyRunId || !modaleCercami.classList.contains('visibile')) return;
-                    }
                 }
             }
 
@@ -3249,23 +3143,10 @@
             stato.textContent = `Confrontiamo le tue risposte con ${catalogo.length} volumi del catalogo…`;
 
             statoCercami.classifica = costruisciClassificaCercami();
-            statoCercami.motivazioni = new Map();
-            statoCercami.motivazioniInArrivo = new Set();
             statoCercami.mostrati = new Set();
             statoCercami.scartati = new Set();
 
-            let proposte = null, conIA = false;
-            if (CONFIG.CERCAMI_IA && CONFIG.GEMINI_API_KEY) {
-                stato.textContent = "Il nostro libraio digitale sta scegliendo i titoli più adatti a te…";
-                try {
-                    proposte = await sceltaConIACercami(risposteValideCercami());
-                    conIA = !!proposte;
-                } catch (e) {
-                    console.warn('[Cercami] IA non disponibile entro il tempo massimo, uso la scelta locale:', e.message);
-                }
-            }
-            if (!proposte) proposte = scegliTreProposteCercami();
-            proposte = proposte.map((voce) => ({ ...voce, sconto: true }));   // le prime tre hanno lo sconto 50%, come in SORPRENDIMI
+            const proposte = scegliTreProposteCercami().map((voce) => ({ ...voce, sconto: true }));   // le prime tre hanno lo sconto 50%, come in SORPRENDIMI
 
             // attesa minima: un caricamento troppo rapido "lampeggia" e sembra un errore
             const trascorso = performance.now() - inizio;
@@ -3274,7 +3155,7 @@
 
             statoCercami.proposte = proposte;
             proposte.forEach((voce) => statoCercami.mostrati.add(voce.libro.id));
-            registraCompletamentoCercami(conIA);
+            registraCompletamentoCercami();
 
             document.getElementById('loading-section').hidden = true;
             disegnaRisultatiCercami();
@@ -3297,7 +3178,6 @@
             }
             statoCercami.proposte.forEach((voce, indice) => container.appendChild(creaCartaRisultatoCercami(voce, indice)));
             aggiornaPulsanteAltreCercami();
-            aggiornaMotivazioniCercami(statoCercami.proposte);
         }
 
         function aggiornaPulsanteAltreCercami() {
@@ -3358,7 +3238,7 @@
 
             const motivo = document.createElement('p');
             motivo.className = "cercami-carta-motivo";
-            motivo.textContent = statoCercami.motivazioni.get(String(libro.id))?.breve || motivazioneLocaleCercami(voce);
+            motivo.textContent = motivazioneLocaleCercami(voce);
             carta.appendChild(motivo);
 
             const invito = document.createElement('div');
@@ -3449,7 +3329,7 @@
         const dettaglioCercami = { voce: null, scheda: null };
         const elDettaglio = (id) => document.getElementById(id);
 
-        // Testo "di riserva" quando la motivazione dell'IA non c'è (nessuna chiave o nessuna risposta): solo fatti noti
+        // "Perché te lo proponiamo": le corrispondenze trovate dall'algoritmo, più un assaggio di trama. Solo fatti noti.
         function motivazioneDettagliataLocaleCercami(voce, scheda) {
             const frasi = [];
             frasi.push(voce.motivi.length
@@ -3461,14 +3341,12 @@
         }
 
         function finestreDettaglioCercami(voce, scheda) {
-            const motivazione = statoCercami.motivazioni.get(String(voce.libro.id));
             const finestre = [];
-            if (scheda?.trama) finestre.push({ id: 'trama', etichetta: 'La trama', testo: scheda.trama, ia: scheda.fonteTrama === 'ia', nota: scheda.fonteTrama === 'editore' ? "Dalla scheda dell'editore" : '' });
-            if (scheda?.autore) finestre.push({ id: 'autore', etichetta: "L'autore", testo: scheda.autore, anno: scheda.anno, ia: true });
+            if (scheda?.trama) finestre.push({ id: 'trama', etichetta: 'La trama', testo: scheda.trama, nota: scheda.fonteTrama === 'editore' ? "Dalla scheda dell'editore" : '' });
+            if (scheda?.autore) finestre.push({ id: 'autore', etichetta: "L'autore", testo: scheda.autore, anno: scheda.anno });
             finestre.push({
                 id: 'motivo', etichetta: 'Perché te lo proponiamo',
-                testo: motivazione?.dettagliata || motivazioneDettagliataLocaleCercami(voce, scheda),
-                ia: !!motivazione?.dettagliata
+                testo: motivazioneDettagliataLocaleCercami(voce, scheda)
             });
             return finestre;
         }
@@ -3520,7 +3398,6 @@
             }
             dettaglioCercami.scheda = scheda;
             schedaDettaglioCercami.mostra(finestreDettaglioCercami(voce, scheda));
-            aggiornaMotivazioniCercami([voce]);
         }
 
         function chiudiDettaglioCercami(immediato = false) {
@@ -3557,82 +3434,6 @@
             }
         });
 
-        // --- MOTIVAZIONI SCRITTE DALL'IA: una frase brevissima per la carta, una più ampia e misurata per la scheda ---
-        // Arrivano in un secondo momento: intanto la carta mostra la motivazione locale, poi la frase dell'IA la sostituisce.
-        async function aggiornaMotivazioniCercami(voci) {
-            if (!CONFIG.GEMINI_API_KEY || !statoCercami.sessione) return;
-            const mancanti = voci.filter((voce) => {
-                const id = String(voce.libro.id);
-                return !statoCercami.motivazioni.has(id) && !statoCercami.motivazioniInArrivo.has(id);
-            });
-            if (!mancanti.length) return;
-            const sessioneId = statoCercami.sessione.id;
-            mancanti.forEach((voce) => statoCercami.motivazioniInArrivo.add(String(voce.libro.id)));
-            try {
-                // le schede (trama, autore) servono all'IA per scrivere senza inventare; restano pronte anche per la scheda del libro
-                await Promise.all(mancanti.map((voce) => ServiziLibro.getScheda(voce.libro).catch(() => null)));
-                const r = risposteValideCercami();
-                const libri = mancanti.map((voce) => {
-                    const scheda = ServiziLibro.schedaSincrona(voce.libro) || {};
-                    return {
-                        id: String(voce.libro.id),
-                        titolo: voce.libro.titolo,
-                        autore: primoAutore(voce.libro.autore),
-                        editore: voce.libro.editore || '',
-                        generi: voce.profilo.generi, atmosfere: voce.profilo.atmosfere, temi: voce.profilo.temi,
-                        trama: scheda.trama ? limitaFrasi(scheda.trama, 4) : '',
-                        biografia_autore: scheda.autore ? limitaFrasi(scheda.autore, 3) : '',
-                        corrispondenze_trovate: voce.motivi
-                    };
-                });
-                const prompt = [
-                    "Sei il libraio di una libreria dell'usato italiana. Un cliente ha risposto a un questionario sul totem del negozio e gli proponiamo questi libri.",
-                    "Per ciascun libro scrivi due testi in italiano, rivolti al cliente con il \"tu\":",
-                    "- \"breve\": UNA sola frase, massimo 18 parole, che dica perché glielo proponiamo.",
-                    "- \"dettagliata\": da 3 a 5 frasi, massimo 110 parole, tono caldo ma misurato: collega le sue risposte alla trama del libro e alla storia dell'autore.",
-                    "Usa SOLO le informazioni qui sotto (risposte, trama, biografia, caratteristiche): non inventare fatti, premi o citazioni.",
-                    "Se la trama manca, parla delle caratteristiche del libro senza inventarne la storia. Niente markdown, niente virgolette.",
-                    "Rispondi solo con JSON: {\"libri\":[{\"id\":\"...\",\"breve\":\"...\",\"dettagliata\":\"...\"}]}",
-                    "",
-                    "RISPOSTE DEL CLIENTE:",
-                    descriviRisposteCercami(r),
-                    "",
-                    "LIBRI (JSON):",
-                    JSON.stringify(libri)
-                ].join('\n');
-                const json = await ServiziLibro.chiediGeminiJson(prompt, 15000);
-                if (statoCercami.sessione?.id !== sessioneId) return;
-                const validi = new Set(libri.map((libro) => libro.id));
-                (Array.isArray(json?.libri) ? json.libri : []).forEach((voceIA) => {
-                    const id = String(voceIA.id);
-                    if (!validi.has(id)) return;   // un id inventato viene ignorato
-                    salvaMotivazioneCercami(id, voceIA.breve, voceIA.dettagliata);
-                });
-            } catch (e) {
-                console.warn('[Cercami] motivazioni IA non disponibili, restano quelle locali:', e.message);
-            } finally {
-                mancanti.forEach((voce) => statoCercami.motivazioniInArrivo.delete(String(voce.libro.id)));
-            }
-        }
-
-        function salvaMotivazioneCercami(id, breve, dettagliata) {
-            const pulisci = (testo) => String(testo || '').replace(/[*_#`"]/g, '').replace(/\s+/g, ' ').trim();
-            const motivazione = { breve: limitaFrasi(pulisci(breve), 1), dettagliata: limitaFrasi(pulisci(dettagliata), 5) };
-            if (!motivazione.breve && !motivazione.dettagliata) return;
-            statoCercami.motivazioni.set(String(id), motivazione);
-            // la carta mostra subito la nuova frase
-            document.querySelectorAll('.cercami-carta').forEach((carta) => {
-                if (carta.dataset.libroId !== String(id) || !motivazione.breve) return;
-                const testo = carta.querySelector('.cercami-carta-motivo');
-                testo.textContent = motivazione.breve;
-                testo.classList.remove('trama-appare'); void testo.offsetWidth; testo.classList.add('trama-appare');
-            });
-            // se la scheda di quel libro è aperta, si aggiorna senza cambiare finestra
-            if (dettaglioCercami.voce && String(dettaglioCercami.voce.libro.id) === String(id) && dettaglioCercami.scheda) {
-                schedaDettaglioCercami.mostra(finestreDettaglioCercami(dettaglioCercami.voce, dettaglioCercami.scheda), true);
-            }
-        }
-
         // --- STATISTICHE ANONIME (solo su questo dispositivo): quali domande servono, dove si abbandona ---
         // In console: flamingoStatisticheCercami()
         const CHIAVE_STATISTICHE_CERCAMI = 'flamingo-statistiche-cercami';
@@ -3650,7 +3451,7 @@
             dati.push({ id: sessione.id, data: new Date().toISOString(), esito: "abbandono", ultimoPasso: sessione.ultimoPasso, risposte: risposteValideCercami() });
             scriviStatisticheCercami(dati);
         }
-        function registraCompletamentoCercami(conIA) {
+        function registraCompletamentoCercami() {
             const sessione = statoCercami.sessione;
             if (!sessione || sessione.chiusa) return;
             sessione.chiusa = true;
@@ -3658,7 +3459,7 @@
             dati.push({
                 id: sessione.id, data: new Date().toISOString(), esito: "completata",
                 durataSecondi: Math.round((Date.now() - sessione.inizio) / 1000),
-                risposte: risposteValideCercami(), ia: conIA,
+                risposte: risposteValideCercami(),
                 numeroDomande: Math.min(statoCercami.indice, percorsoCercami().length), domandeAggiuntive: [...statoCercami.extra],
                 saltato: !!sessione.saltato,
                 proposte: statoCercami.proposte.map((voce) => String(voce.libro.id)),
