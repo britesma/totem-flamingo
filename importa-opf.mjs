@@ -14,6 +14,11 @@
 //   Windows: G:\Il mio Drive\Libreria Calibre
 // Consiglio: in Google Drive per desktop rendere la cartella "Disponibile offline" (più veloce).
 //
+// SUL PC WINDOWS DOVE C'È CALIBRE si può usare direttamente la cartella locale della libreria
+// (in Calibre: tasto destro sull'icona "Libreria" > "Apri la cartella"), es. in config.js:
+//   CARTELLA_CALIBRE: "C:\\Users\\Nome\\Calibre Library"   (le barre \ vanno scritte doppie)
+// Le copertine vengono rimpicciolite con PowerShell (già presente in Windows) su Windows, con sips sul Mac.
+//
 // È incrementale: le copertine già pronte e non cambiate vengono saltate.
 //
 // USO (dalla cartella del progetto):
@@ -177,14 +182,47 @@ async function inParallelo(elementi, lavoro, quanti = IN_PARALLELO) {
 
 // ---------- COPERTINE ----------
 const haSips = process.platform === 'darwin' && existsSync('/usr/bin/sips');
+const suWindows = process.platform === 'win32';
+let powershellNonVa = false;   // se PowerShell fallisce una volta, le copertine si copiano così come sono
+
+// Windows: rimpicciolisce con PowerShell (System.Drawing, già presente in Windows), senza installare nulla
+function ridimensionaSuWindows(sorgente, destinazione) {
+    const tra = (testo) => `'${String(testo).replace(/'/g, "''")}'`;   // stringa PowerShell tra apici singoli
+    const comando = [
+        'Add-Type -AssemblyName System.Drawing',
+        `$src = [System.Drawing.Image]::FromFile(${tra(sorgente)})`,
+        'try {',
+        `  $scala = [Math]::Min(1.0, ${LATO_COPERTINA} / [Math]::Max($src.Width, $src.Height))`,
+        '  $w = [int][Math]::Max(1, [Math]::Round($src.Width * $scala)); $h = [int][Math]::Max(1, [Math]::Round($src.Height * $scala))',
+        '  $bmp = New-Object System.Drawing.Bitmap $w, $h',
+        '  $g = [System.Drawing.Graphics]::FromImage($bmp)',
+        '  $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic',
+        '  $g.DrawImage($src, 0, 0, $w, $h)',
+        "  $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }",
+        '  $par = New-Object System.Drawing.Imaging.EncoderParameters 1',
+        '  $par.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), ([long]75)',
+        `  $bmp.Save(${tra(destinazione)}, $codec, $par)`,
+        '  $g.Dispose(); $bmp.Dispose()',
+        '} finally { $src.Dispose() }'
+    ].join('\n');
+    return eseguiComando('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', comando], { windowsHide: true });
+}
+
 async function preparaCopertina(sorgente, destinazione) {
     const infoSorgente = await stat(sorgente).catch(() => null);
     if (!infoSorgente) return { esito: 'mancante' };
     const infoDestinazione = await stat(destinazione).catch(() => null);
     if (infoDestinazione && infoDestinazione.mtimeMs >= infoSorgente.mtimeMs) return { esito: 'invariata', versione: infoSorgente.mtimeMs };
+    // rimpicciolisce (lato lungo LATO_COPERTINA px) e comprime, così il totem carica in fretta
     if (haSips) {
-        // Mac: rimpicciolisce (lato lungo LATO_COPERTINA px) e comprime, così l'iPad carica in fretta
         await eseguiComando('/usr/bin/sips', ['-Z', String(LATO_COPERTINA), '-s', 'format', 'jpeg', '-s', 'formatOptions', '75', sorgente, '--out', destinazione]);
+    } else if (suWindows && !powershellNonVa) {
+        try { await ridimensionaSuWindows(sorgente, destinazione); }
+        catch (e) {
+            powershellNonVa = true;
+            console.warn(`⚠ PowerShell non riesce a rimpicciolire le copertine (${String(e.message).split('\n')[0]}): le copio a grandezza originale.`);
+            await copyFile(sorgente, destinazione);
+        }
     } else {
         await copyFile(sorgente, destinazione);
     }
@@ -231,7 +269,7 @@ const libri = (await inParallelo(fileOpf, async (file) => {
 let copertineAggiornate = 0, copertineInvariate = 0, senzaCopertina = 0;
 if (!SENZA_COPERTINE) {
     await mkdir(CARTELLA_COPERTINE, { recursive: true });
-    if (!haSips) console.warn('   ⚠ Non sono su Mac: le copertine vengono copiate senza rimpicciolirle (file più pesanti).');
+    if (!haSips && !suWindows) console.warn('   ⚠ Né Mac né Windows: le copertine vengono copiate senza rimpicciolirle (file più pesanti).');
     const daPreparare = libri.filter((l) => l.uuid && !l.tags.some((t) => /magazzino/i.test(t)));
     let fatte = 0;
     await inParallelo(daPreparare, async (libro) => {
