@@ -149,21 +149,36 @@ function leggiOpf(xml) {
     };
 }
 
+// ---------- AVANZAMENTO ----------
+// Ogni 5 secondi dice a che punto è. Se resta fermo sullo stesso file, il problema è quel file
+// (di solito Google Drive o iCloud che lo stanno ancora scaricando).
+const stato = { fase: '', fatti: 0, totale: 0, attuale: '' };
+setInterval(() => {
+    if (stato.fase) console.log(`   … ${stato.fase}: ${stato.fatti}${stato.totale ? '/' + stato.totale : ''}${stato.attuale ? ` · ora: ${stato.attuale}` : ''}`);
+}, 5000).unref();   // unref: non tiene aperto il programma quando ha finito
+
 // ---------- RICERCA DEI FILE NELLA LIBRERIA ----------
+// La libreria di Calibre ha sempre la forma Autore/Titolo/metadata.opf: non serve scendere più di 3 livelli
+// (così, se il percorso è sbagliato e punta a una cartella enorme, la ricerca non va avanti per ore).
+const PROFONDITA_MASSIMA = 3;
 async function trovaOpf(cartella) {
     const trovati = [];
-    async function visita(dir) {
+    Object.assign(stato, { fase: 'cartelle esaminate', fatti: 0, totale: 0 });
+    async function visita(dir, profondita) {
         let voci;
+        stato.attuale = path.relative(cartella, dir) || '.';
         try { voci = await readdir(dir, { withFileTypes: true }); }
         catch (e) { console.warn(`   ⚠ cartella non leggibile: ${dir} (${e.code || e.message})`); return; }
+        stato.fatti++;
         for (const voce of voci) {
             if (voce.name.startsWith('.')) continue;   // .caltrash, .calnotes, file nascosti
             const completo = path.join(dir, voce.name);
-            if (voce.isDirectory()) await visita(completo);
+            if (voce.isDirectory()) { if (profondita < PROFONDITA_MASSIMA) await visita(completo, profondita + 1); }
             else if (voce.name === 'metadata.opf') trovati.push(completo);
         }
     }
-    await visita(cartella);
+    await visita(cartella, 0);
+    stato.fase = '';
     return trovati;
 }
 
@@ -247,17 +262,25 @@ if (!existsSync(CARTELLA)) {
     process.exit(1);
 }
 
+if (!existsSync(path.join(CARTELLA, 'metadata.db'))) {
+    console.warn(`⚠ In ${CARTELLA} non c'è il file metadata.db: non sembra la cartella principale di una libreria Calibre.`);
+    console.warn('  In Calibre: tasto destro sull\'icona "Libreria" > "Apri la cartella", e usa quel percorso in CARTELLA_CALIBRE.');
+}
+
 const inizio = Date.now();
 console.log(`Cerco i metadata.opf in: ${CARTELLA}`);
 const fileOpf = await trovaOpf(CARTELLA);
 console.log(`Trovati ${fileOpf.length} libri. Lettura in corso…`);
 
 const errori = [];
+Object.assign(stato, { fase: 'libri letti', fatti: 0, totale: fileOpf.length });
 const libri = (await inParallelo(fileOpf, async (file) => {
+    stato.attuale = path.relative(CARTELLA, path.dirname(file));
     try {
         const libro = leggiOpf(await readFile(file, 'utf8'));
         if (!libro.title) throw new Error('titolo assente');
         libro._cartella = path.dirname(file);
+        stato.fatti++;
         return libro;
     } catch (e) {
         errori.push(`${path.relative(CARTELLA, file)}: ${e.message}`);
@@ -272,8 +295,10 @@ if (!SENZA_COPERTINE) {
     if (!haSips && !suWindows) console.warn('   ⚠ Né Mac né Windows: le copertine vengono copiate senza rimpicciolirle (file più pesanti).');
     const daPreparare = libri.filter((l) => l.uuid && !l.tags.some((t) => /magazzino/i.test(t)));
     let fatte = 0;
+    Object.assign(stato, { fase: 'copertine', fatti: 0, totale: daPreparare.length });
     await inParallelo(daPreparare, async (libro) => {
         const nomeFile = `${libro.uuid}.jpg`;
+        stato.attuale = path.relative(CARTELLA, libro._cartella);
         try {
             const { esito, versione } = await preparaCopertina(path.join(libro._cartella, libro._copertina), path.join(CARTELLA_COPERTINE, nomeFile));
             if (esito === 'mancante') { senzaCopertina++; return; }
@@ -284,7 +309,7 @@ if (!SENZA_COPERTINE) {
             senzaCopertina++;
             errori.push(`copertina di "${libro.title}": ${e.message}`);
         }
-        if (++fatte % 250 === 0) console.log(`   copertine: ${fatte}/${daPreparare.length}`);
+        stato.fatti = ++fatte;
     });
     // Toglie le copertine di libri non più presenti (solo i file creati da questo script: <uuid>.jpg)
     const attese = new Set(daPreparare.map((l) => `${l.uuid}.jpg`));
@@ -293,6 +318,7 @@ if (!SENZA_COPERTINE) {
     }
 }
 
+stato.fase = '';
 const catalogo = libri
     .map(({ _cartella, _copertina, ...libro }) => libro)
     .sort((a, b) => String(a.title).localeCompare(String(b.title), 'it'));
