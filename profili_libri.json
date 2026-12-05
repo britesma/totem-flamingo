@@ -1,0 +1,568 @@
+{
+ "il signore degli anelli|tolkien": {
+  "titolo": "Il Signore degli Anelli",
+  "autore": "J.R.R. Tolkien",
+  "generato": "esempio",
+  "profilo": {
+   "macro": "narrativa",
+   "generi": [
+    "fantasy",
+    "avventura",
+    "classico"
+   ],
+   "atmosfere": [
+    "epica",
+    "meraviglia"
+   ],
+   "temi": [
+    "viaggio",
+    "potere",
+    "amicizia",
+    "guerra"
+   ],
+   "contenuti": [
+    "violenza"
+   ],
+   "ritmo": 3,
+   "impegno": 4,
+   "pagine": 1300,
+   "anno_originale": 1954,
+   "pubblico": "tutti",
+   "simili_a": [
+    "Lo Hobbit",
+    "Harry Potter e la pietra filosofale"
+   ],
+   "affidabilita": "alta",
+   "caratteristiche": {
+    "ambientato_italia": false,
+    "mondo_immaginario": true,
+    "magia_soprannaturale": true,
+    "guerra": true,
+    "viaggio": true,
+    "saga_serie": true,
+    "trasposizione": true,
+    "autore_italiano": false,
+    "storia_vera": false,
+    "indagine": false,
+    "racconti": false,
+    "protagonista_donna": false,
+    "ambientato_futuro": false,
+    "umorismo": false
+   },
+   "luogo": "immaginario",
+   "epoca_ambientazione": "fuori_dal_tempo"
+  }
+ },
+ "it|king": {
+  "titolo": "IT",
+  "autore": "Stephen King",
+  "generato": "esempio",
+  "profilo": {
+   "macro": "narrativa",
+   "generi": [
+    "horror"
+   ],
+   "atmosfere": [
+    "inquietante",
+    "suspense"
+   ],
+   "temi": [
+    "amicizia",
+    "crescita",
+    "memoria"
+   ],
+   "contenuti": [
+    "violenza",
+    "horror"
+   ],
+   "ritmo": 4,
+   "impegno": 3,
+   "pagine": 1300,
+   "anno_originale": 1986,
+   "pubblico": "adulti",
+   "simili_a": [
+    "Shining",
+    "Stand by Me"
+   ],
+   "affidabilita": "alta",
+   "caratteristiche": {
+    "ambientato_italia": false,
+    "mondo_immaginario": false,
+    "magia_soprannaturale": true,
+    "protagonista_giovane": true,
+    "trasposizione": true,
+    "autore_italiano": false,
+    "storia_vera": false,
+    "ambientato_citta": true,
+    "racconti": false,
+    "guerra": false,
+    "umorismo": false
+   },
+   "luogo": "americhe",
+   "epoca_ambientazione": "novecento"
+  }
+ },
+ "il principe|machiavelli": {
+  "titolo": "Il Principe",
+  "autore": "Niccolò Machiavelli",
+  "generato": "esempio",
+  "profilo": {
+   "macro": "saggistica",
+   "generi": [
+    "classico"
+   ],
+   "atmosfere": [
+    "riflessiva"
+   ],
+   "temi": [
+    "politica",
+    "potere",
+    "filosofia",
+    "storia"
+   ],
+   "contenuti": [],
+   "ritmo": 2,
+   "impegno": 4,
+   "pagine": 150,
+   "anno_originale": 1532,
+   "pubblico": "adulti",
+   "simili_a": [
+    "L'arte della guerra"
+   ],
+   "affidabilita": "alta",
+   "caratteristiche": {
+    "ambientato_italia": true,
+    "storia_vera": true,
+    "autore_italiano": true,
+    "mondo_immaginario": false,
+    "magia_soprannaturale": false,
+    "storia_amore": false,
+    "racconti": false,
+    "umorismo": false
+   },
+   "luogo": "italia",
+   "epoca_ambientazione": "moderna"
+  }
+ },
+ "1984|orwell": {
+  "titolo": "1984",
+  "autore": "George Orwell",
+  "generato": "esempio",
+  "profilo": {
+   "macro": "narrativa",
+   "generi": [
+    "fantascienza",
+    "classico"
+   ],
+   "atmosfere": [
+    "inquietante",
+    "riflessiva"
+   ],
+   "temi": [
+    "potere",
+    "politica",
+    "liberta"
+   ],
+   "contenuti": [
+    "violenza",
+    "finale_triste"
+   ],
+   "ritmo": 3,
+   "impegno": 3,
+   "pagine": 330,
+   "anno_originale": 1949,
+   "pubblico": "adulti",
+   "simili_a": [
+    "Il mondo nuovo",
+    "Fahrenheit 451"
+   ],
+   "affidabilita": "alta",
+   "caratteristiche": {
+    "ambientato_italia": false,
+    "ambientato_futuro": true,
+    "ambientato_citta": true,
+    "mondo_immaginario": false,
+    "storia_amore": true,
+    "finale_lieto": false,
+    "trasposizione": true,
+    "autore_italiano": false,
+    "magia_soprannaturale": false,
+    "storia_vera": false,
+    "racconti": false,
+    "umorismo": false
+   },
+   "luogo": "europa",
+   "epoca_ambientazione": "futuro"
+  }
+ },
+ "orgoglio e pregiudizio|austen": {
+  "titolo": "Orgoglio e Pregiudizio",
+  "autore": "Jane Austen",
+  "generato": "esempio",
+  "profilo": {
+   "macro": "narrativa",
+   "generi": [
+    "rosa",
+    "classico"
+   ],
+   "atmosfere": [
+    "romantica",
+    "ironica"
+   ],
+   "temi": [
+    "amore",
+    "famiglia",
+    "societa"
+   ],
+   "contenuti": [],
+   "ritmo": 2,
+   "impegno": 3,
+   "pagine": 400,
+   "anno_originale": 1813,
+   "pubblico": "tutti",
+   "simili_a": [
+    "Ragione e sentimento",
+    "Jane Eyre"
+   ],
+   "affidabilita": "alta",
+   "caratteristiche": {
+    "ambientato_italia": false,
+    "ambientato_passato": true,
+    "protagonista_donna": true,
+    "storia_amore": true,
+    "finale_lieto": true,
+    "trasposizione": true,
+    "autore_italiano": false,
+    "magia_soprannaturale": false,
+    "indagine": false,
+    "umorismo": true,
+    "storia_vera": false,
+    "racconti": false,
+    "guerra": false
+   },
+   "luogo": "europa",
+   "epoca_ambientazione": "moderna"
+  }
+ },
+ "sostiene pereira|tabucchi": {
+  "titolo": "Sostiene Pereira",
+  "autore": "Antonio Tabucchi",
+  "generato": "esempio",
+  "profilo": {
+   "macro": "narrativa",
+   "generi": [
+    "contemporaneo",
+    "storico"
+   ],
+   "atmosfere": [
+    "riflessiva",
+    "malinconica"
+   ],
+   "temi": [
+    "politica",
+    "liberta",
+    "identita"
+   ],
+   "contenuti": [],
+   "ritmo": 2,
+   "impegno": 3,
+   "pagine": 210,
+   "anno_originale": 1994,
+   "pubblico": "adulti",
+   "simili_a": [
+    "Il giardino dei Finzi-Contini"
+   ],
+   "affidabilita": "alta",
+   "caratteristiche": {
+    "ambientato_italia": false,
+    "ambientato_citta": true,
+    "autore_italiano": true,
+    "trasposizione": true,
+    "mondo_immaginario": false,
+    "magia_soprannaturale": false,
+    "protagonista_donna": false,
+    "storia_amore": false,
+    "racconti": false,
+    "saga_serie": false
+   },
+   "luogo": "europa",
+   "epoca_ambientazione": "novecento"
+  }
+ },
+ "shining|king": {
+  "titolo": "Shining",
+  "autore": "Stephen King",
+  "generato": "esempio",
+  "profilo": {
+   "macro": "narrativa",
+   "generi": [
+    "horror"
+   ],
+   "atmosfere": [
+    "inquietante",
+    "suspense"
+   ],
+   "temi": [
+    "famiglia",
+    "morte"
+   ],
+   "contenuti": [
+    "violenza",
+    "horror"
+   ],
+   "ritmo": 4,
+   "impegno": 3,
+   "pagine": 520,
+   "anno_originale": 1977,
+   "pubblico": "adulti",
+   "simili_a": [
+    "IT",
+    "Dracula"
+   ],
+   "affidabilita": "alta",
+   "caratteristiche": {
+    "ambientato_italia": false,
+    "magia_soprannaturale": true,
+    "ambientato_citta": false,
+    "trasposizione": true,
+    "autore_italiano": false,
+    "storia_vera": false,
+    "mondo_immaginario": false,
+    "racconti": false,
+    "umorismo": false,
+    "finale_lieto": false
+   },
+   "luogo": "americhe",
+   "epoca_ambientazione": "novecento"
+  }
+ },
+ "dracula|stoker": {
+  "titolo": "Dracula",
+  "autore": "Bram Stoker",
+  "generato": "esempio",
+  "profilo": {
+   "macro": "narrativa",
+   "generi": [
+    "horror",
+    "classico"
+   ],
+   "atmosfere": [
+    "inquietante",
+    "mistero"
+   ],
+   "temi": [
+    "morte",
+    "amore"
+   ],
+   "contenuti": [
+    "horror"
+   ],
+   "ritmo": 3,
+   "impegno": 3,
+   "pagine": 450,
+   "anno_originale": 1897,
+   "pubblico": "adulti",
+   "simili_a": [
+    "Frankenstein",
+    "Shining"
+   ],
+   "affidabilita": "alta",
+   "caratteristiche": {
+    "ambientato_italia": false,
+    "ambientato_passato": true,
+    "magia_soprannaturale": true,
+    "viaggio": true,
+    "trasposizione": true,
+    "autore_italiano": false,
+    "storia_vera": false,
+    "racconti": false,
+    "umorismo": false
+   },
+   "luogo": "europa",
+   "epoca_ambientazione": "moderna"
+  }
+ },
+ "il nome della rosa|eco": {
+  "titolo": "Il nome della rosa",
+  "autore": "Umberto Eco",
+  "generato": "esempio",
+  "profilo": {
+   "macro": "narrativa",
+   "generi": [
+    "giallo",
+    "storico"
+   ],
+   "atmosfere": [
+    "mistero",
+    "riflessiva"
+   ],
+   "temi": [
+    "religione",
+    "crimine",
+    "storia"
+   ],
+   "contenuti": [
+    "violenza"
+   ],
+   "ritmo": 2,
+   "impegno": 5,
+   "pagine": 600,
+   "anno_originale": 1980,
+   "pubblico": "adulti",
+   "simili_a": [
+    "I pilastri della terra",
+    "Il codice da Vinci"
+   ],
+   "affidabilita": "alta",
+   "caratteristiche": {
+    "ambientato_italia": true,
+    "ambientato_passato": true,
+    "indagine": true,
+    "autore_italiano": true,
+    "premiato": true,
+    "trasposizione": true,
+    "magia_soprannaturale": false,
+    "mondo_immaginario": false,
+    "storia_amore": false,
+    "racconti": false,
+    "protagonista_donna": false,
+    "ambientato_citta": false
+   },
+   "luogo": "italia",
+   "epoca_ambientazione": "antica"
+  }
+ },
+ "steve jobs|isaacson": {
+  "titolo": "Steve Jobs",
+  "autore": "Walter Isaacson",
+  "generato": "esempio",
+  "profilo": {
+   "macro": "saggistica",
+   "generi": [],
+   "atmosfere": [
+    "riflessiva"
+   ],
+   "temi": [
+    "biografia",
+    "tecnologia",
+    "economia"
+   ],
+   "contenuti": [],
+   "ritmo": 3,
+   "impegno": 3,
+   "pagine": 650,
+   "anno_originale": 2011,
+   "pubblico": "adulti",
+   "simili_a": [
+    "Sapiens"
+   ],
+   "affidabilita": "alta",
+   "caratteristiche": {
+    "storia_vera": true,
+    "ambientato_italia": false,
+    "autore_italiano": false,
+    "mondo_immaginario": false,
+    "magia_soprannaturale": false,
+    "racconti": false,
+    "trasposizione": true
+   },
+   "luogo": "americhe",
+   "epoca_ambientazione": "oggi"
+  }
+ },
+ "i pilastri della terra|follett": {
+  "titolo": "I Pilastri della Terra",
+  "autore": "Ken Follett",
+  "generato": "esempio",
+  "profilo": {
+   "macro": "narrativa",
+   "generi": [
+    "storico",
+    "avventura"
+   ],
+   "atmosfere": [
+    "epica",
+    "suspense"
+   ],
+   "temi": [
+    "storia",
+    "potere",
+    "religione",
+    "amore"
+   ],
+   "contenuti": [
+    "violenza"
+   ],
+   "ritmo": 4,
+   "impegno": 3,
+   "pagine": 1000,
+   "anno_originale": 1989,
+   "pubblico": "adulti",
+   "simili_a": [
+    "Il nome della rosa"
+   ],
+   "affidabilita": "alta",
+   "caratteristiche": {
+    "ambientato_italia": false,
+    "ambientato_passato": true,
+    "storia_amore": true,
+    "guerra": true,
+    "saga_serie": true,
+    "famiglia_generazioni": true,
+    "trasposizione": true,
+    "autore_italiano": false,
+    "magia_soprannaturale": false,
+    "mondo_immaginario": false,
+    "racconti": false
+   },
+   "luogo": "europa",
+   "epoca_ambientazione": "antica"
+  }
+ },
+ "cent anni di solitudine|marquez": {
+  "titolo": "Cent'anni di solitudine",
+  "autore": "Gabriel García Márquez",
+  "generato": "esempio",
+  "profilo": {
+   "macro": "narrativa",
+   "generi": [
+    "classico",
+    "contemporaneo"
+   ],
+   "atmosfere": [
+    "meraviglia",
+    "malinconica"
+   ],
+   "temi": [
+    "famiglia",
+    "memoria",
+    "storia"
+   ],
+   "contenuti": [
+    "finale_triste"
+   ],
+   "ritmo": 2,
+   "impegno": 4,
+   "pagine": 380,
+   "anno_originale": 1967,
+   "pubblico": "adulti",
+   "simili_a": [
+    "La casa degli spiriti"
+   ],
+   "affidabilita": "alta",
+   "caratteristiche": {
+    "ambientato_italia": false,
+    "famiglia_generazioni": true,
+    "magia_soprannaturale": true,
+    "premiato": true,
+    "autore_italiano": false,
+    "mondo_immaginario": false,
+    "racconti": false,
+    "storia_vera": false,
+    "ambientato_futuro": false
+   },
+   "luogo": "americhe",
+   "epoca_ambientazione": "novecento"
+  }
+ }
+}
